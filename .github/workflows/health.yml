@@ -1,6 +1,12 @@
 name: Scan and publish stream health
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scan.py
+      - requirements.txt
+      - .github/workflows/health.yml
 
 permissions:
   contents: read
