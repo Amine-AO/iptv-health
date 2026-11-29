@@ -1,3 +1,5 @@
+import asyncio
+from collections import defaultdict
 import json
 import tempfile
 import unittest
@@ -37,7 +39,12 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
                             fr["channels"]["two.fr"]["streams"][1]["id"])
 
     async def test_probe_outcomes(self):
+        seen = []
+
         async def respond(request):
+            seen.append((request.path, request.headers.get("Range")))
+            if request.path == "/reject-range":
+                return web.Response(status=416 if request.headers.get("Range") else 200, body=b"data")
             if request.path == "/redirect":
                 raise web.HTTPFound("/200")
             code = int(request.path[1:])
@@ -51,8 +58,9 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         site = web.TCPSite(server, "127.0.0.1", 0)
         await site.start()
         base = f"http://127.0.0.1:{server.addresses[0][1]}"
+        slots = defaultdict(lambda: asyncio.Semaphore(1))
         async with aiohttp.ClientSession() as session:
-            self.assertEqual(await scan.probe(session, (base, "", "")), ("unsupported", None))
+            self.assertEqual(await scan.probe(session, (base, "", ""), slots), ("unsupported", None))
             with patch.object(scan, "allowed_url", return_value=True):
                 for path, expected in [
                     ("redirect", ("reachable", 200)), ("204", ("error", 204)),
@@ -60,7 +68,33 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
                     ("429", ("rate_limited", 429)),
                 ]:
                     with self.subTest(path=path):
-                        self.assertEqual(await scan.probe(session, (f"{base}/{path}", "", "")), expected)
+                        self.assertEqual(await scan.probe(session, (f"{base}/{path}", "", ""), slots), expected)
+
+                self.assertEqual(
+                    await scan.probe(session, (f"{base}/reject-range", "", ""), slots),
+                    ("reachable", 200),
+                )
+                self.assertEqual(seen[-2:], [
+                    ("/reject-range", "bytes=0-1023"), ("/reject-range", None)
+                ])
+                self.assertEqual(sum(path == "/429" for path, _ in seen), 1)
+                self.assertEqual(sum(path == "/403" for path, _ in seen), 1)
+
+                deadline = asyncio.timeout
+                started = asyncio.Event()
+
+                def short_deadline(seconds):
+                    started.set()
+                    return deadline(1)
+
+                with patch.object(scan.asyncio, "timeout", side_effect=short_deadline):
+                    async with slots["127.0.0.1"]:
+                        waiting = asyncio.create_task(scan.probe(session, (f"{base}/200", "", ""), slots))
+                        await asyncio.sleep(0)
+                        self.assertFalse(started.is_set())
+                        self.assertFalse(waiting.done())
+                    self.assertEqual(await waiting, ("reachable", 200))
+                    self.assertTrue(started.is_set())
 
     async def test_resolver_rejects_loopback(self):
         with self.assertRaises(OSError):

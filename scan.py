@@ -71,7 +71,7 @@ def allowed_url(url):
         return False
 
 
-async def probe(session, request):
+async def probe(session, request, slots):
     url, referrer, agent = request
     if not allowed_url(url):
         return "unsupported", None
@@ -82,15 +82,23 @@ async def probe(session, request):
         headers["User-Agent"] = agent
 
     try:
-        async with asyncio.timeout(15):
-            for _ in range(5):
+        redirects = 0
+        while True:
+            host = (URL(url).raw_host or "").rstrip(".").lower()
+            async with slots[host], asyncio.timeout(15):
                 async with session.get(url, headers=headers, allow_redirects=False) as response:
                     code = response.status
                     if code in {301, 302, 303, 307, 308} and response.headers.get("Location"):
+                        if redirects == 4:
+                            return "redirect_limit", None
+                        redirects += 1
                         url = str(response.url.join(URL(response.headers["Location"])))
                         if not allowed_url(url):
                             return "unsupported", code
                         headers.pop("Referer", None)
+                        continue
+                    if code in {400, 416} and "Range" in headers:
+                        del headers["Range"]
                         continue
                     if code in {401, 403, 451}:
                         return "blocked", code
@@ -105,7 +113,6 @@ async def probe(session, request):
         return "timeout", None
     except (aiohttp.ClientError, OSError, ValueError):
         return "error", None
-    return "redirect_limit", None
 
 
 async def scan(channels):
@@ -125,7 +132,9 @@ async def scan(channels):
         for request in row if request is not None
     ) if buckets else iter(())
     results = {}
-    connector = aiohttp.TCPConnector(limit=96, limit_per_host=4, resolver=PublicResolver())
+    slots = defaultdict(lambda: asyncio.Semaphore(4))
+    # Workers and host slots bound concurrency before the network deadline starts.
+    connector = aiohttp.TCPConnector(limit=0, resolver=PublicResolver())
     async with aiohttp.ClientSession(
         connector=connector,
         cookie_jar=aiohttp.DummyCookieJar(),
@@ -134,7 +143,7 @@ async def scan(channels):
     ) as session:
         async def worker():
             for request in pending:
-                status, code = await probe(session, request)
+                status, code = await probe(session, request, slots)
                 results[request] = {
                     "status": status, "http_status": code, "checked_at": timestamp()
                 }

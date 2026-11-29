@@ -15,6 +15,13 @@ The stream ID is the lowercase SHA-256 hex digest of a UTF-8 JSON array
 `[url, referrer, user_agent]`. Use empty strings for missing values and compact
 JSON with literal Unicode characters.
 
+The scanner starts with a small HTTP range request. If a server replies with
+HTTP 400 or 416, it retries once without the Range header and still closes the
+response after reading one byte. Blocked and rate-limited responses are
+recorded immediately. Up to four requests can run concurrently per hostname.
+Each request, including redirects and the retry, starts its own 15-second
+network deadline after acquiring a host slot.
+
 A `reachable` result means the scanner received HTTP 200 or 206 and read a byte
 from the response. Actual playback depends on the viewer's network and player.
 Use `checked_at` to assess freshness, and keep playback fallback available.
@@ -37,8 +44,13 @@ For local runs, install `requirements.txt` with Python 3.12 and run
 2. Resolve the entry in `countries` (for example `de`) against the feed URL.
 3. Find the DuckKota channel ID in the country file's `channels` object.
 4. Match each stream's URL, or use its stream ID to distinguish header variants.
-5. Prefer fresh `reachable` streams. If the feed is stale or unavailable, keep
-   the catalog's usual order. If playback fails, try another stream.
+5. Prefer a stream that recently played on the device, then fresh `reachable`
+   streams, then the remaining catalog entries. If the feed is stale or
+   unavailable, use the catalog order after any recent local success.
+6. If the player fails to start or stalls, try the next candidate. Record
+   successes only after playback actually starts, and keep this preference on
+   the device for a short period, such as 15 minutes. If a previously successful
+   stream fails, remove its preference and continue with the backups.
 
 Country files carry the same `generated_at` as the index. If they differ while
 a deployment is propagating, retry on the next refresh. All timestamps are UTC.
@@ -50,7 +62,7 @@ Your EPG source and channel mapping stay independent of this feed.
 | `blocked` | HTTP 401, 403 or 451 from the runner's network |
 | `missing` | HTTP 404 or 410 |
 | `rate_limited` | HTTP 429 |
-| `timeout` | Connection, read, or overall probe deadline expired, including time waiting for a connection slot |
+| `timeout` | Connection, read, or per-request network deadline expired |
 | `unsupported` | Address or URL scheme excluded by the scanner |
 | `redirect_limit` | Too many redirects |
 | `error` | Another HTTP, DNS, TLS, connection, or response error |
@@ -64,12 +76,12 @@ and does not decode media or fetch HLS segments.
 
 Run `python -m unittest -v` after installing the dependencies. The tests cover
 duplicate requests, header variants, country files, redirects, HTTP status
-mapping, and rejection of loopback destinations.
+mapping, Range fallback, slot wait timing, and rejection of loopback destinations.
 
 ## Full-catalog benchmark
 
 The [29 November 2026 benchmark run](https://github.com/Amine-AO/iptv-health/actions/runs/46305646485)
-used one standard Linux runner with 96 workers and a connector limit of four
+measured the original scanner before Range fallback and host-slot timing changes. It used one standard Linux runner with 96 workers and a connector limit of four
 connections per endpoint. Results are from one catalog snapshot.
 
 | Metric | Result |
