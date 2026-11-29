@@ -116,3 +116,18 @@ The health index's `source_catalog` object records the actual channel
 response's HTTP `etag` and `published_at` timestamp. The index's
 `generated_at` is the time the health scan finished. Scheduled runs and
 Pages deployments can be delayed.
+
+## Experimental media benchmark
+
+The manual **Benchmark media detection** workflow tests a bounded sample of
+streams plus channels matching Journy or History. Set the sample size to
+`0` for a full-catalog timing run. It reports outcome counts in the Actions
+log. This workflow does not publish a snapshot or affect scheduled scans.
+
+The benchmark reads up to 256 KiB per response. For supported HLS playlists
+it follows one variant and checks a recent segment, then runs `ffprobe` on
+the downloaded bytes with network protocols disabled. It reports
+`media_detected` only when an audio or video stream with a recognized codec is
+found. It skips encrypted, byte-range, and initialization-map playlists.
+Incomplete samples can leave valid streams unconfirmed. Detection measures
+the runner's network and cannot establish playback on a viewer's device.

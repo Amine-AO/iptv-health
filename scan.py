@@ -75,10 +75,15 @@ def allowed_url(url):
 
 
 async def probe(session, request, slots):
+    status, code, _, _ = await fetch_prefix(session, request, slots, 1, 1024)
+    return status, code
+
+
+async def fetch_prefix(session, request, slots, size, range_size):
     url, referrer, agent = request
     if not allowed_url(url):
-        return "unsupported", None
-    headers = {"Range": "bytes=0-1023"}
+        return "unsupported", None, b"", url
+    headers = {"Range": f"bytes=0-{range_size - 1}", "Accept-Encoding": "identity"}
     if referrer:
         headers["Referer"] = referrer
     if agent:
@@ -93,29 +98,36 @@ async def probe(session, request, slots):
                     code = response.status
                     if code in {301, 302, 303, 307, 308} and response.headers.get("Location"):
                         if redirects == 4:
-                            return "redirect_limit", None
+                            return "redirect_limit", None, b"", url
                         redirects += 1
                         url = str(response.url.join(URL(response.headers["Location"])))
                         if not allowed_url(url):
-                            return "unsupported", code
+                            return "unsupported", code, b"", url
                         headers.pop("Referer", None)
                         continue
                     if code in {400, 416} and "Range" in headers:
                         del headers["Range"]
                         continue
                     if code in {401, 403, 451}:
-                        return "blocked", code
+                        return "blocked", code, b"", url
                     if code == 429:
-                        return "rate_limited", code
+                        return "rate_limited", code, b"", url
                     if code in {404, 410}:
-                        return "missing", code
-                    if code in {200, 206} and await response.content.read(1):
-                        return "reachable", code
-                    return "error", code
+                        return "missing", code, b"", url
+                    if code in {200, 206}:
+                        data = bytearray()
+                        while len(data) < size:
+                            chunk = await response.content.read(size - len(data))
+                            if not chunk:
+                                break
+                            data.extend(chunk)
+                        if data:
+                            return "reachable", code, bytes(data), str(response.url)
+                    return "error", code, b"", url
     except TimeoutError:
-        return "timeout", None
+        return "timeout", None, b"", url
     except (aiohttp.ClientError, OSError, ValueError):
-        return "error", None
+        return "error", None, b"", url
 
 
 async def scan(channels):

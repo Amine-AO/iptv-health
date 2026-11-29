@@ -1,0 +1,32 @@
+name: Benchmark media detection
+on:
+  workflow_dispatch:
+    inputs:
+      sample_size:
+        description: Catalog sample size (0 checks the full catalog)
+        default: '120'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: media-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: ffprobe -version
+      - run: python -m unittest -v
+      - name: Check media
+        env:
+          SAMPLE_SIZE: ${{ inputs.sample_size }}
+        run: python media_probe.py --limit "$SAMPLE_SIZE" --name Journy --name History
