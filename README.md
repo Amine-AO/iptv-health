@@ -152,7 +152,8 @@ playback failures. It does not establish an accuracy gain for home playback.
 ## Compact programme guides
 
 The separate **Publish programme guide** workflow builds the 20 country
-feeds listed by epg.pw, hourly at minute 32 UTC or on manual dispatch.
+feeds listed by epg.pw every four hours at 02:32, 06:32, 10:32, 14:32,
+18:32 and 22:32 UTC. It also supports manual dispatch.
 The UK's epg.pw source uses `GB`, while the output follows DuckKota's `UK`
 code. Other regions need a separate EPG source or mapping.
 

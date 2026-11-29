@@ -2,7 +2,7 @@ name: Publish programme guide
 on:
   workflow_dispatch:
   schedule:
-    - cron: '32 * * * *'
+    - cron: '32 2,6,10,14,18,22 * * *'
 
 permissions:
   contents: write
