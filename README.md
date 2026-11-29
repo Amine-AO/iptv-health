@@ -149,14 +149,23 @@ Both channels had previously failed in a home-network playback sample.
 This pilot measured runner-side media detection and did not reproduce those
 playback failures. It does not establish an accuracy gain for home playback.
 
-## Compact programme guide pilot
+## Compact programme guides
 
-The separate **Publish programme guide** workflow builds the US guide
-hourly at minute 32 UTC and can also be run manually. A successful build
-updates the `guide-feed` branch. Fetch the [US guide JSON](https://raw.githubusercontent.com/Amine-AO/iptv-health/guide-feed/us.json)
-or its [gzip version](https://raw.githubusercontent.com/Amine-AO/iptv-health/guide-feed/us.json.gz).
-The gzip file requires explicit decompression. The previous guide stays
-available if the build fails. Stream health still deploys independently
+The separate **Publish programme guide** workflow builds the 20 country
+feeds listed by epg.pw, hourly at minute 32 UTC or on manual dispatch.
+The UK's epg.pw source uses `GB`, while the output follows DuckKota's `UK`
+code. Other regions need a separate EPG source or mapping.
+
+Start with the [country index](https://raw.githubusercontent.com/Amine-AO/iptv-health/guide-feed/index.json).
+Each entry has relative `json` and `gzip` paths, an individual
+`generated_at`, a `window_end` and a mapped channel count. The gzip file
+requires explicit decompression. Country files use unique exact-name or
+alias matches. A country refresh failure preserves its previous file and
+adds its code to `refresh_failed` in the index.
+
+The workflow caches source XMLTV files and sends conditional requests
+when HTTP validators are available. An unchanged source can be reused to
+build a fresh rolling window. Stream health deploys independently
 through GitHub Pages.
 
 For a local build with the app's existing mapping:
