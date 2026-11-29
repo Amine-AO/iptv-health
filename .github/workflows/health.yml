@@ -2,6 +2,7 @@ name: Scan and publish stream health
 on:
   schedule:
     - cron: '7 * * * *'
+    - cron: '20 0,6,12,18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,7 +15,9 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    outputs:
+      snapshot: ${{ steps.scan.outputs.snapshot }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,14 +25,28 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v
-      - run: python scan.py
+      - name: Scan stream catalog
+        id: scan
+        env:
+          REFRESH_ONLY: ${{ github.event.schedule == '20 0,6,12,18 * * *' }}
+        run: |
+          if [[ "$REFRESH_ONLY" == "true" ]]; then
+            python scan.py --refresh-only
+          else
+            python scan.py
+          fi
+          if [[ -f public/health.json ]]; then
+            echo "snapshot=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-pages-artifact@v3
+        if: steps.scan.outputs.snapshot == 'true'
         with:
           path: public
           retention-days: 1
 
   publish:
     needs: scan
+    if: needs.scan.outputs.snapshot == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

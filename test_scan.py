@@ -99,3 +99,19 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
     async def test_resolver_rejects_loopback(self):
         with self.assertRaises(OSError):
             await scan.PublicResolver().resolve("localhost", 80)
+
+    def test_refresh_requires_a_new_catalog_at_least_five_minutes_old(self):
+        from datetime import datetime, timedelta
+
+        version = scan.catalog_version({
+            "ETag": '"new"',
+            "Last-Modified": "Sun, 29 Nov 2026 18:19:14 GMT",
+        })
+        published = datetime.fromisoformat(version["published_at"])
+        ready = published + timedelta(minutes=5)
+        self.assertFalse(scan.should_scan(version, {}, ready - timedelta(seconds=1)))
+        self.assertTrue(scan.should_scan(version, {}, ready))
+        self.assertFalse(scan.should_scan(version, {"source_catalog": version}, ready))
+        self.assertFalse(scan.should_scan(version, {"started_at": ready.isoformat()}, ready))
+        newer = {"etag": '"other"', "published_at": ready.isoformat()}
+        self.assertFalse(scan.should_scan(version, {"source_catalog": newer}, ready))

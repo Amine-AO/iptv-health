@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import hashlib
 import ipaddress
@@ -8,6 +9,7 @@ import socket
 from time import monotonic
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -17,6 +19,7 @@ from yarl import URL
 
 SOURCE = "https://duckkota.github.io/iptv/api/v1/channels.json"
 OUTPUT = Path("public")
+HEALTH_FEED = "https://amine-ao.github.io/iptv-health/health.json"
 
 
 def timestamp():
@@ -157,7 +160,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def publish(channels, results, started):
+def publish(channels, results, started, source_catalog=None):
     countries = defaultdict(dict)
     for channel in channels:
         country = (channel.get("country") or "").lower()
@@ -185,6 +188,7 @@ def publish(channels, results, started):
     write_json(OUTPUT / "health.json", {
         "schema_version": 1,
         "source": SOURCE,
+        "source_catalog": source_catalog,
         "probe": "http_response_with_body",
         "started_at": started,
         "generated_at": finished,
@@ -197,22 +201,75 @@ def publish(channels, results, started):
     print(f"Published {len(channels):,} channels and {len(results):,} unique probes")
 
 
-async def main():
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
-        async with session.get(SOURCE, allow_redirects=False) as response:
+def catalog_version(headers):
+    return {
+        "etag": headers["ETag"],
+        "published_at": parsedate_to_datetime(headers["Last-Modified"]).isoformat(),
+    }
+
+
+def should_scan(version, previous, now):
+    published = datetime.fromisoformat(version["published_at"])
+    covered = previous.get("source_catalog") or {}
+    if covered.get("etag") == version["etag"]:
+        return False
+    if covered and published < datetime.fromisoformat(covered["published_at"]):
+        return False
+    if not covered and previous.get("started_at"):
+        if published <= datetime.fromisoformat(previous["started_at"]):
+            return False
+    return (now - published).total_seconds() >= 300
+
+
+async def load_catalog(session, refresh_only):
+    headers = {"Cache-Control": "no-cache"}
+    if not refresh_only:
+        async with session.get(SOURCE, headers=headers, allow_redirects=False) as response:
             response.raise_for_status()
-            channels = await response.json()
+            return await response.json(), catalog_version(response.headers)
+
+    async with session.get(HEALTH_FEED, headers=headers, allow_redirects=False) as response:
+        if response.status == 404:
+            previous = {}
+        else:
+            response.raise_for_status()
+            previous = await response.json()
+
+    deadline = monotonic() + 15 * 60
+    while monotonic() < deadline:
+        async with session.head(SOURCE, headers=headers, allow_redirects=False) as response:
+            response.raise_for_status()
+            version = catalog_version(response.headers)
+        if should_scan(version, previous, datetime.now(timezone.utc)):
+            async with session.get(SOURCE, headers=headers, allow_redirects=False) as response:
+                response.raise_for_status()
+                downloaded = catalog_version(response.headers)
+                if downloaded == version:
+                    return await response.json(), downloaded
+        await asyncio.sleep(60)
+    return None
+
+
+async def main(refresh_only):
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
+        catalog = await load_catalog(session, refresh_only)
+    if catalog is None:
+        print("No new catalog ready during the refresh window")
+        return
+    channels, source_catalog = catalog
     if not isinstance(channels, list) or not channels or not any(c["streams"] for c in channels):
         raise ValueError("The upstream catalog has no streams")
     started = timestamp()
     start = monotonic()
     results = await scan(channels)
     scan_seconds = monotonic() - start
-    publish(channels, results, started)
+    publish(channels, results, started, source_catalog)
     size = sum(path.stat().st_size for path in OUTPUT.rglob("*.json"))
     print(f"Probe time: {scan_seconds:.1f}s; snapshot size: {size:,} bytes")
     print("Probe outcomes:", dict(Counter(result["status"] for result in results.values())))
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh-only", action="store_true")
+    asyncio.run(main(parser.parse_args().refresh_only))

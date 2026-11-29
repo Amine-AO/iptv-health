@@ -100,3 +100,19 @@ The public index and every country file were fetched after deployment. Their
 timestamps, channel totals, stream totals and outcome counts agreed. The
 hourly schedule targets minute 7. GitHub may delay scheduled runs, so use
 `generated_at` to assess freshness.
+
+## Catalog refresh alignment
+
+Hourly health scans run at minute 7. Four additional checks start at
+00:20, 06:20, 12:20 and 18:20 UTC, around DuckKota's documented deployment
+windows. They check the public channel catalog once a minute for up to
+15 minutes. A refresh scan starts when the catalog differs from the last
+published health snapshot and its HTTP Last-Modified timestamp is at least
+five minutes old. If no new catalog is ready, the check exits without
+probing streams or deploying. The hourly scans also pick up off-schedule
+catalog changes.
+
+The health index's `source_catalog` object records the actual channel
+response's HTTP `etag` and `published_at` timestamp. The index's
+`generated_at` is the time the health scan finished. Scheduled runs and
+Pages deployments can be delayed.
