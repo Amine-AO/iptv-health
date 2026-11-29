@@ -1,7 +1,7 @@
 name: Scan and publish stream health
 on:
   schedule:
-    - cron: '7 * * * *'
+    - cron: '52 * * * *'
     - cron: '20 0,6,12,18 * * *'
   workflow_dispatch:
 

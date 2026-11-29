@@ -98,12 +98,12 @@ connections per endpoint. Results are from one catalog snapshot.
 
 The public index and every country file were fetched after deployment. Their
 timestamps, channel totals, stream totals and outcome counts agreed. The
-hourly schedule targets minute 7. GitHub may delay scheduled runs, so use
+hourly schedule targets minute 52. GitHub may delay scheduled runs, so use
 `generated_at` to assess freshness.
 
 ## Catalog refresh alignment
 
-Hourly health scans run at minute 7. Four additional checks start at
+Hourly health scans run at minute 52. Four additional checks start at
 00:20, 06:20, 12:20 and 18:20 UTC, around DuckKota's documented deployment
 windows. They check the public channel catalog once a minute for up to
 15 minutes. A refresh scan starts when the catalog differs from the last
