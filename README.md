@@ -54,7 +54,6 @@ For local runs, install `requirements.txt` with Python 3.12 and run
 
 Country files carry the same `generated_at` as the index. If they differ while
 a deployment is propagating, retry on the next refresh. All timestamps are UTC.
-Your EPG source and channel mapping stay independent of this feed.
 
 | Stream status | Meaning |
 | --- | --- |
@@ -159,10 +158,7 @@ on the device.
 
 The [first GitHub pilot](https://github.com/Amine-AO/iptv-health/actions/runs/46313011851)
 checked 171 distinct streams in 15.6 seconds of probe time. It detected media
-on 98 streams, including the checked `Journy.us` and `History.us` URLs.
-Both channels had previously failed in a home-network playback sample.
-This pilot measured runner-side media detection and did not reproduce those
-playback failures. It does not establish an accuracy gain for home playback.
+on 98 streams from the runner’s network.
 
 ## Compact programme guides
 
@@ -184,7 +180,7 @@ when HTTP validators are available. An unchanged source can be reused to
 build a fresh rolling window. Stream health deploys independently
 through GitHub Pages.
 
-For a local build with the app's existing mapping:
+For a local build with an explicit channel mapping:
 
 ```sh
 python guide.py --country US --xmltv us.xml.gz --catalog catalog.json \
@@ -194,15 +190,10 @@ python guide.py --country US --xmltv us.xml.gz --catalog catalog.json \
 The catalog is DuckKota's country API response. The mapping is a JSON
 object from DuckKota channel IDs to XMLTV IDs, for example
 `{"Example.us":"12345"}`. The `--exact-names` pilot option matches only
-unambiguous exact names or aliases. Use the app's mapping for production
-coverage.
+unambiguous exact names or aliases.
 
 Each output has `generated_at`, `window_end` and a `channels` object keyed
 by DuckKota channel ID. Each channel contains sorted
 `[start_epoch_seconds, stop_epoch_seconds, title]` tuples. Programmes
 overlapping the window are included, even if they started earlier. A failed
 conversion leaves the previous local file in place.
-
-For the TV, render the catalog first. Fetch the relevant guide in the
-background, replace the cached file only after validating the response, and
-use the previous copy on refresh failure until its window has expired.
