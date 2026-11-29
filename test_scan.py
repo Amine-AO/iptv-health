@@ -116,3 +116,14 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(scan.should_scan(version, {"started_at": ready.isoformat()}, ready))
         newer = {"etag": '"other"', "published_at": ready.isoformat()}
         self.assertFalse(scan.should_scan(version, {"source_catalog": newer}, ready))
+
+    def test_history_preserves_success_and_excludes_inconclusive_checks(self):
+        at = "2026-11-29T18:19:14+00:00"
+        first = scan.update_history({"status": "reachable", "checked_at": at}, {})
+        self.assertEqual(first, {"last_reachable_at": at, "consecutive_failures": 0})
+        failed = scan.update_history({"status": "timeout"}, first)
+        self.assertEqual(failed, {"last_reachable_at": at, "consecutive_failures": 1})
+        for status in ("blocked", "rate_limited", "unsupported"):
+            self.assertEqual(scan.update_history({"status": status}, failed), failed)
+        recovered = scan.update_history({"status": "reachable", "checked_at": at}, failed)
+        self.assertEqual(recovered, first)

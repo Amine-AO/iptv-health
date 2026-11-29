@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 from aiohttp.abc import AbstractResolver
@@ -172,7 +172,35 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def publish(channels, results, started, source_catalog=None):
+def update_history(result, prior):
+    status = result["status"]
+    if status == "reachable":
+        return {"last_reachable_at": result["checked_at"], "consecutive_failures": 0}
+    failures = prior.get("consecutive_failures", 0)
+    if status in {"missing", "error", "timeout"}:
+        failures += 1
+    return {
+        "last_reachable_at": prior.get("last_reachable_at"),
+        "consecutive_failures": failures,
+    }
+
+
+async def load_history(session):
+    url = urljoin(HEALTH_FEED, "history.json")
+    async with session.get(url, headers={"Cache-Control": "no-cache"}, allow_redirects=False) as response:
+        if response.status == 404:
+            return {}
+        response.raise_for_status()
+        return (await response.json())["streams"]
+
+
+def publish(channels, results, started, source_catalog=None, previous_history=None):
+    previous_history = previous_history or {}
+    ids = {request: request_id(request) for request in results}
+    history = {
+        ids[request]: update_history(result, previous_history.get(ids[request], {}))
+        for request, result in results.items()
+    }
     countries = defaultdict(dict)
     for channel in channels:
         country = (channel.get("country") or "").lower()
@@ -186,7 +214,7 @@ def publish(channels, results, started, source_catalog=None):
                 else "unconfirmed"
             ),
             "streams": [
-                {"url": request[0], "id": request_id(request), **results[request]}
+                {"url": request[0], "id": ids[request], **results[request], **history[ids[request]]}
                 for request in streams
             ],
         }
@@ -197,6 +225,7 @@ def publish(channels, results, started, source_catalog=None):
         paths[country] = f"by-country/{country}.json"
         write_json(OUTPUT / paths[country], {"generated_at": finished, "channels": entries})
 
+    write_json(OUTPUT / "history.json", {"generated_at": finished, "streams": history})
     write_json(OUTPUT / "health.json", {
         "schema_version": 1,
         "source": SOURCE,
@@ -265,9 +294,10 @@ async def load_catalog(session, refresh_only):
 async def main(refresh_only):
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
         catalog = await load_catalog(session, refresh_only)
-    if catalog is None:
-        print("No new catalog ready during the refresh window")
-        return
+        if catalog is None:
+            print("No new catalog ready during the refresh window")
+            return
+        previous_history = await load_history(session)
     channels, source_catalog = catalog
     if not isinstance(channels, list) or not channels or not any(c["streams"] for c in channels):
         raise ValueError("The upstream catalog has no streams")
@@ -275,7 +305,7 @@ async def main(refresh_only):
     start = monotonic()
     results = await scan(channels)
     scan_seconds = monotonic() - start
-    publish(channels, results, started, source_catalog)
+    publish(channels, results, started, source_catalog, previous_history)
     size = sum(path.stat().st_size for path in OUTPUT.rglob("*.json"))
     print(f"Probe time: {scan_seconds:.1f}s; snapshot size: {size:,} bytes")
     print("Probe outcomes:", dict(Counter(result["status"] for result in results.values())))

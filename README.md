@@ -131,3 +131,13 @@ the downloaded bytes with network protocols disabled. It reports
 found. It skips encrypted, byte-range, and initialization-map playlists.
 Incomplete samples can leave valid streams unconfirmed. Detection measures
 the runner's network and cannot establish playback on a viewer's device.
+
+## Stream history
+
+Country files expose `last_reachable_at` and `consecutive_failures` per
+stream ID. A successful HTTP check resets the streak. Missing responses,
+errors and timeouts increment it. Access blocks, rate limits and unsupported
+checks leave the streak alone. The most recent observation is still available
+in `status` and `checked_at`. History begins with the first deployment that
+includes these fields. Use it as a ranking signal alongside recent playback
+on the device.
