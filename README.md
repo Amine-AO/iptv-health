@@ -6,7 +6,7 @@ fetched independently.
 
 ## Consume the feed
 
-Read `health.json` at the GitHub Pages site root. It lists countries and their
+Start with the [public health index](https://amine-ao.github.io/iptv-health/health.json). It lists countries and their
 relative JSON paths, the snapshot timestamp, coverage counts and probe outcomes.
 Each country file maps DuckKota channel IDs to their stream records. Match an
 entry by URL, or compute its stream ID when the same URL uses different headers.
@@ -50,7 +50,7 @@ Your EPG source and channel mapping stay independent of this feed.
 | `blocked` | HTTP 401, 403 or 451 from the runner's network |
 | `missing` | HTTP 404 or 410 |
 | `rate_limited` | HTTP 429 |
-| `timeout` | Connection, read, or overall probe deadline expired |
+| `timeout` | Connection, read, or overall probe deadline expired, including time waiting for a connection slot |
 | `unsupported` | Address or URL scheme excluded by the scanner |
 | `redirect_limit` | Too many redirects |
 | `error` | Another HTTP, DNS, TLS, connection, or response error |
@@ -65,3 +65,26 @@ and does not decode media or fetch HLS segments.
 Run `python -m unittest -v` after installing the dependencies. The tests cover
 duplicate requests, header variants, country files, redirects, HTTP status
 mapping, and rejection of loopback destinations.
+
+## Full-catalog benchmark
+
+The [29 November 2026 benchmark run](https://github.com/Amine-AO/iptv-health/actions/runs/46305646485)
+used one standard Linux runner with 96 workers and a connector limit of four
+connections per endpoint. Results are from one catalog snapshot.
+
+| Metric | Result |
+| --- | ---: |
+| Channels | 31,202 |
+| Stream entries and unique probes | 16,335 each |
+| HTTP reachable | 11,754 |
+| HTTP rate limited | 26 |
+| Probe duration | 4 minutes 36 seconds |
+| Scan job duration | 4 minutes 48 seconds |
+| Pages deploy job duration | 11 seconds |
+| Uncompressed JSON size | 5,622,992 bytes |
+| Country files verified over Pages | 231 |
+
+The public index and every country file were fetched after deployment. Their
+timestamps, channel totals, stream totals and outcome counts agreed. The
+hourly schedule targets minute 7. GitHub may delay scheduled runs, so use
+`generated_at` to assess freshness.
