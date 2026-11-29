@@ -65,7 +65,7 @@ def open_xml(path):
     return gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb")
 
 
-def build_guide(source_path, mapping, country, now):
+def build_guide(source_path, mapping, country, now, *, timestamp_offset=timedelta()):
     until = now + timedelta(hours=12)
     source_ids = defaultdict(list)
     for channel_id, source_id in mapping.items():
@@ -82,7 +82,11 @@ def build_guide(source_path, mapping, country, now):
             start = xmltv_time(programme.get("start"))
             stop = xmltv_time(programme.get("stop"))
             title = (programme.findtext("title") or "").strip()
-            if start is None or stop is None or stop <= max(now, start) or start >= until or not title:
+            if start is None or stop is None or not title:
+                continue
+            start += timestamp_offset
+            stop += timestamp_offset
+            if stop <= max(now, start) or start >= until:
                 continue
             event = (int(start.timestamp()), int(stop.timestamp()), title)
             for channel_id in matches:

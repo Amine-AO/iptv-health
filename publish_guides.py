@@ -5,7 +5,7 @@ import gzip
 import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -15,6 +15,8 @@ from guide import build_guide, exact_mapping
 
 COUNTRIES = tuple("AU BR CA CN DE FR HK ID IN JP MY NZ PH RU SG TW UK US VN ZA".split())
 EPG_CODES = {"UK": "GB"}
+# The country feeds encode UTC+08:00 wall times with a UTC offset label.
+SOURCE_TIMESTAMP_OFFSET = timedelta(hours=-8)
 
 
 def encode(value):
@@ -56,7 +58,7 @@ def refresh(country, cache, feed, now):
             with urlopen(catalog_url, timeout=25) as response:
                 catalog = json.load(response)
             mapping = exact_mapping(source, catalog)
-            guide = build_guide(source, mapping, country, now)
+            guide = build_guide(source, mapping, country, now, timestamp_offset=SOURCE_TIMESTAMP_OFFSET)
             payload = encode(guide)
             compressed = gzip.compress(payload, mtime=0)
             basename = country.lower() + ".json"

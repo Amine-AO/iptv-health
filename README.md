@@ -193,7 +193,8 @@ object from DuckKota channel IDs to XMLTV IDs, for example
 unambiguous exact names or aliases.
 
 Each output has `generated_at`, `window_end` and a `channels` object keyed
-by DuckKota channel ID. Each channel contains sorted
+by DuckKota channel ID. The publishing workflow normalizes source times to UTC before
+selecting the window. Each channel contains sorted
 `[start_epoch_seconds, stop_epoch_seconds, title]` tuples. Programmes
 overlapping the window are included, even if they started earlier. A failed
 conversion leaves the previous local file in place.

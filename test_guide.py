@@ -62,3 +62,24 @@ class GuideTests(unittest.TestCase):
                 self.assertEqual(refresh("UK", cache, feed, datetime.now(timezone.utc)),
                                  (False, False))
             self.assertEqual(previous.read_bytes(), b"last successful guide")
+
+    def test_source_offset_is_applied_before_selecting_programmes(self):
+        from publish_guides import SOURCE_TIMESTAMP_OFFSET
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "guide.xml"
+            source.write_text("""<tv>
+              <programme channel="1" start="20261130030000 +0000" stop="20261130031500 +0000"><title>Tagesschau</title></programme>
+              <programme channel="1" start="20261130150500 +0000" stop="20261130152000 +0000"><title>Within the corrected window</title></programme>
+            </tv>""")
+            now = datetime(2026, 11, 29, 19, 10, tzinfo=timezone.utc)
+            result = build_guide(
+                source, {"DasErste.de": "1"}, "DE", now,
+                timestamp_offset=SOURCE_TIMESTAMP_OFFSET,
+            )
+        entries = result["channels"]["DasErste.de"]
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0][:2], (
+            int(datetime(2026, 11, 29, 19, 0, tzinfo=timezone.utc).timestamp()),
+            int(datetime(2026, 11, 29, 19, 15, tzinfo=timezone.utc).timestamp()),
+        ))
