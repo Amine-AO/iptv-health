@@ -101,6 +101,21 @@ timestamps, channel totals, stream totals and outcome counts agreed. The
 hourly schedule targets minute 52. GitHub may delay scheduled runs, so use
 `generated_at` to assess freshness.
 
+## Refresh schedules
+
+All times below are UTC.
+
+| Job | GitHub schedule | Backup trigger |
+| --- | --- | --- |
+| Stream health | Every hour at :52 | Every hour at :02, after the preceding :52 slot |
+| DuckKota catalog refresh check | 00:20, 06:20, 12:20, 18:20 | 00:25, 06:25, 12:25, 18:25 |
+| Programme guides | 02:32, 06:32, 10:32, 14:32, 18:32, 22:32 | 02:42, 06:42, 10:42, 14:42, 18:42, 22:42 |
+
+The backup triggers check for a corresponding GitHub run before dispatching
+the workflow. GitHub lists these dispatches as `workflow_dispatch`.
+Use the health and guide indexes' `generated_at` timestamps to verify
+publication. A catalog refresh check publishes only when a new catalog is ready.
+
 ## Catalog refresh alignment
 
 Hourly health scans run at minute 52. Four additional checks start at
@@ -151,11 +166,11 @@ playback failures. It does not establish an accuracy gain for home playback.
 
 ## Compact programme guides
 
-The separate **Publish programme guide** workflow builds the 20 country
-feeds listed by epg.pw every four hours at 02:32, 06:32, 10:32, 14:32,
-18:32 and 22:32 UTC. It also supports manual dispatch.
-The UK's epg.pw source uses `GB`, while the output follows DuckKota's `UK`
-code. Other regions need a separate EPG source or mapping.
+The separate **Publish programme guide** workflow builds the 20 supported
+country feeds every four hours. Each build covers programmes in progress
+and upcoming programmes over a 12-hour window. The UK guide uses
+DuckKota's `UK` country code. Coverage depends on the available source
+listings and channel matches. The workflow also supports manual dispatch.
 
 Start with the [country index](https://raw.githubusercontent.com/Amine-AO/iptv-health/guide-feed/index.json).
 Each entry has relative `json` and `gzip` paths, an individual
@@ -172,7 +187,7 @@ through GitHub Pages.
 For a local build with the app's existing mapping:
 
 ```sh
-python guide.py --country US --xmltv epg_US.xml.gz --catalog catalog.json \
+python guide.py --country US --xmltv us.xml.gz --catalog catalog.json \
   --mapping mapping.json --output guide/us.json
 ```
 
