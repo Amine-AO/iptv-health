@@ -148,3 +148,33 @@ on 98 streams, including the checked `Journy.us` and `History.us` URLs.
 Both channels had previously failed in a home-network playback sample.
 This pilot measured runner-side media detection and did not reproduce those
 playback failures. It does not establish an accuracy gain for home playback.
+
+## Compact programme guide pilot
+
+The separate **Build programme guide pilot** workflow fetches the US XMLTV
+and DuckKota catalog and logs the conversion time and payload sizes. It
+generates the guide in temporary storage. The stream-health workflow and
+Pages deployment are independent of this pilot.
+
+For a local build with the app's existing mapping:
+
+```sh
+python guide.py --country US --xmltv epg_US.xml.gz --catalog catalog.json \
+  --mapping mapping.json --output guide/us.json
+```
+
+The catalog is DuckKota's country API response. The mapping is a JSON
+object from DuckKota channel IDs to XMLTV IDs, for example
+`{"Example.us":"12345"}`. The `--exact-names` pilot option matches only
+unambiguous exact names or aliases. Use the app's mapping for production
+coverage.
+
+Each output has `generated_at`, `window_end` and a `channels` object keyed
+by DuckKota channel ID. Each channel contains sorted
+`[start_epoch_seconds, stop_epoch_seconds, title]` tuples. Programmes
+overlapping the window are included, even if they started earlier. A failed
+conversion leaves the previous local file in place.
+
+For the TV, render the catalog first. Fetch the relevant guide in the
+background, replace the cached file only after validating the response, and
+use the previous copy on refresh failure until its window has expired.

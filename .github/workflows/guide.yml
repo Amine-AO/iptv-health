@@ -1,0 +1,30 @@
+name: Build programme guide pilot
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_guide
+      - name: Benchmark the US guide
+        run: |
+          set -euo pipefail
+          guide_dir=$(mktemp -d)
+          trap 'rm -rf "$guide_dir"' EXIT
+          curl --fail --silent --show-error --location --max-time 90 \
+            https://epg.pw/xmltv/epg_US.xml.gz --output "$guide_dir/us.xml.gz"
+          curl --fail --silent --show-error --location --max-time 30 \
+            https://duckkota.github.io/iptv/api/v1/by-country/us.json --output "$guide_dir/catalog.json"
+          wc -c "$guide_dir/us.xml.gz"
+          time python guide.py --country US --xmltv "$guide_dir/us.xml.gz" \
+            --catalog "$guide_dir/catalog.json" --exact-names --output "$guide_dir/us.json"
+          gzip -c "$guide_dir/us.json" | wc -c
