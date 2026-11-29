@@ -141,3 +141,10 @@ checks leave the streak alone. The most recent observation is still available
 in `status` and `checked_at`. History begins with the first deployment that
 includes these fields. Use it as a ranking signal alongside recent playback
 on the device.
+
+The [first GitHub pilot](https://github.com/Amine-AO/iptv-health/actions/runs/46313011851)
+checked 171 distinct streams in 15.6 seconds of probe time. It detected media
+on 98 streams, including the checked `Journy.us` and `History.us` URLs.
+Both channels had previously failed in a home-network playback sample.
+This pilot measured runner-side media detection and did not reproduce those
+playback failures. It does not establish an accuracy gain for home playback.
