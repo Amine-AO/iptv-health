@@ -14,29 +14,24 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m unittest -v test_guide
-      - name: Build and publish the US guide
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/programme-guide-source
+          key: programme-guide-source-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: programme-guide-source-v1-
+      - name: Build and publish country guides
+        id: build
         run: |
           set -euo pipefail
           guide_dir=$(mktemp -d)
           trap 'rm -rf "$guide_dir"' EXIT
-          curl --fail --silent --show-error --location --max-time 90 \
-            https://epg.pw/xmltv/epg_US.xml.gz --output "$guide_dir/us.xml.gz"
-          curl --fail --silent --show-error --location --max-time 30 \
-            https://duckkota.github.io/iptv/api/v1/by-country/us.json --output "$guide_dir/catalog.json"
-          wc -c "$guide_dir/us.xml.gz"
-          time python guide.py --country US --xmltv "$guide_dir/us.xml.gz" \
-            --catalog "$guide_dir/catalog.json" --exact-names --output "$guide_dir/us.json"
-          gzip -n -c "$guide_dir/us.json" > "$guide_dir/us.json.gz"
-          wc -c "$guide_dir/us.json.gz"
-
-          # Keep a failed build from changing the published branch.
           git worktree add --detach "$guide_dir/feed" HEAD
           if git ls-remote --exit-code --heads origin guide-feed; then
             git fetch origin refs/heads/guide-feed
@@ -48,9 +43,19 @@ jobs:
             fi
             git -C "$guide_dir/feed" switch --orphan guide-feed
           fi
-          cp "$guide_dir/us.json" "$guide_dir/us.json.gz" "$guide_dir/feed/"
-          git -C "$guide_dir/feed" add -- us.json us.json.gz
+
+          python publish_guides.py --feed "$guide_dir/feed" \
+            --cache "$RUNNER_TEMP/programme-guide-source" --cache-changed "$guide_dir/cache-changed"
+          if [[ -f "$guide_dir/cache-changed" ]]; then
+            echo "cache_changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          git -C "$guide_dir/feed" add -- '*.json' '*.json.gz'
           git -C "$guide_dir/feed" -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -m 'Refresh US programme guide'
+            commit -m 'Refresh country programme guides'
           git -C "$guide_dir/feed" push origin HEAD:refs/heads/guide-feed
+      - uses: actions/cache/save@v4
+        if: steps.build.outputs.cache_changed == 'true'
+        with:
+          path: ${{ runner.temp }}/programme-guide-source
+          key: programme-guide-source-v1-${{ github.run_id }}-${{ github.run_attempt }}
