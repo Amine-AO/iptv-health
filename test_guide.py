@@ -34,3 +34,31 @@ class GuideTests(unittest.TestCase):
         self.assertEqual([row[2] for row in guide["channels"]["Example.us"]],
                          ["On now", "Within window"])
         self.assertEqual(guide["window_end"], "2026-11-30T08:00:00+00:00")
+
+    def test_conditional_source_and_previous_published_file(self):
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+
+        from publish_guides import fetch_xml, refresh
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            cache = folder / "cache"
+            cache.mkdir()
+            feed = folder / "feed"
+            feed.mkdir()
+            previous = feed / "uk.json"
+            previous.write_bytes(b"last successful guide")
+            cached = cache / "UK.xml.gz"
+            cached.touch()
+            (cache / "UK.json").write_text('{"If-None-Match":"etag"}')
+            unchanged = HTTPError("https://epg.pw/", 304, "Not Modified", {}, None)
+            with patch("publish_guides.urlopen", side_effect=unchanged) as fetch:
+                self.assertEqual(fetch_xml("UK", cache, folder), (cached, None))
+                request = fetch.call_args.args[0]
+                self.assertTrue(request.full_url.endswith("epg_GB.xml.gz"))
+                self.assertEqual(request.get_header("If-none-match"), "etag")
+            with patch("publish_guides.fetch_xml", side_effect=TimeoutError("test timeout")):
+                self.assertEqual(refresh("UK", cache, feed, datetime.now(timezone.utc)),
+                                 (False, False))
+            self.assertEqual(previous.read_bytes(), b"last successful guide")
