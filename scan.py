@@ -1,0 +1,209 @@
+import asyncio
+import hashlib
+import ipaddress
+import itertools
+import json
+import re
+import socket
+from time import monotonic
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import aiohttp
+from aiohttp.abc import AbstractResolver
+from yarl import URL
+
+SOURCE = "https://duckkota.github.io/iptv/api/v1/channels.json"
+OUTPUT = Path("public")
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def request_for(stream):
+    return tuple(stream.get(field) or "" for field in ("url", "referrer", "user_agent"))
+
+
+def request_id(request):
+    encoded = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def public_ip(value):
+    address = ipaddress.ip_address(value)
+    return address.is_global and not address.is_multicast
+
+
+class PublicResolver(AbstractResolver):
+    async def resolve(self, host, port=0, family=socket.AF_UNSPEC):
+        records = await asyncio.get_running_loop().getaddrinfo(
+            host, port, family=family, type=socket.SOCK_STREAM
+        )
+        public_records = [
+            {"hostname": host, "host": address[0], "port": address[1],
+             "family": kind, "proto": proto, "flags": socket.AI_NUMERICHOST}
+            for kind, _, proto, _, address in records
+            if public_ip(address[0])
+        ]
+        if not public_records:
+            raise OSError("Host has no public address")
+        return public_records
+
+    async def close(self):
+        pass
+
+
+def allowed_url(url):
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        if parsed.scheme not in {"http", "https"} or not host or parsed.username is not None:
+            return False
+        # aiohttp handles IP literals without consulting the DNS resolver.
+        try:
+            return public_ip(host)
+        except ValueError:
+            return True
+    except ValueError:
+        return False
+
+
+async def probe(session, request):
+    url, referrer, agent = request
+    if not allowed_url(url):
+        return "unsupported", None
+    headers = {"Range": "bytes=0-1023"}
+    if referrer:
+        headers["Referer"] = referrer
+    if agent:
+        headers["User-Agent"] = agent
+
+    try:
+        async with asyncio.timeout(15):
+            for _ in range(5):
+                async with session.get(url, headers=headers, allow_redirects=False) as response:
+                    code = response.status
+                    if code in {301, 302, 303, 307, 308} and response.headers.get("Location"):
+                        url = str(response.url.join(URL(response.headers["Location"])))
+                        if not allowed_url(url):
+                            return "unsupported", code
+                        headers.pop("Referer", None)
+                        continue
+                    if code in {401, 403, 451}:
+                        return "blocked", code
+                    if code == 429:
+                        return "rate_limited", code
+                    if code in {404, 410}:
+                        return "missing", code
+                    if code in {200, 206} and await response.content.read(1):
+                        return "reachable", code
+                    return "error", code
+    except TimeoutError:
+        return "timeout", None
+    except (aiohttp.ClientError, OSError, ValueError):
+        return "error", None
+    return "redirect_limit", None
+
+
+async def scan(channels):
+    requests = dict.fromkeys(
+        request_for(stream) for channel in channels for stream in channel["streams"]
+    )
+    # Interleave hosts so large providers cannot fill the whole work queue.
+    buckets = defaultdict(list)
+    for request in requests:
+        try:
+            host = urlsplit(request[0]).hostname
+        except ValueError:
+            host = None
+        buckets[host].append(request)
+    pending = iter(
+        request for row in itertools.zip_longest(*buckets.values())
+        for request in row if request is not None
+    ) if buckets else iter(())
+    results = {}
+    connector = aiohttp.TCPConnector(limit=96, limit_per_host=4, resolver=PublicResolver())
+    async with aiohttp.ClientSession(
+        connector=connector,
+        cookie_jar=aiohttp.DummyCookieJar(),
+        auto_decompress=False,
+        timeout=aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=7),
+    ) as session:
+        async def worker():
+            for request in pending:
+                status, code = await probe(session, request)
+                results[request] = {
+                    "status": status, "http_status": code, "checked_at": timestamp()
+                }
+
+        await asyncio.gather(*(worker() for _ in range(96)))
+    return results
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def publish(channels, results, started):
+    countries = defaultdict(dict)
+    for channel in channels:
+        country = (channel.get("country") or "").lower()
+        if not re.fullmatch("[a-z]{2}", country):
+            country = "unknown"
+        streams = [request_for(stream) for stream in channel["streams"]]
+        countries[country][channel["id"]] = {
+            "status": (
+                "no_stream" if not streams else
+                "reachable" if any(results[request]["status"] == "reachable" for request in streams)
+                else "unconfirmed"
+            ),
+            "streams": [
+                {"url": request[0], "id": request_id(request), **results[request]}
+                for request in streams
+            ],
+        }
+
+    finished = timestamp()
+    paths = {}
+    for country, entries in sorted(countries.items()):
+        paths[country] = f"by-country/{country}.json"
+        write_json(OUTPUT / paths[country], {"generated_at": finished, "channels": entries})
+
+    write_json(OUTPUT / "health.json", {
+        "schema_version": 1,
+        "source": SOURCE,
+        "probe": "http_response_with_body",
+        "started_at": started,
+        "generated_at": finished,
+        "channel_count": len(channels),
+        "stream_count": sum(len(channel["streams"]) for channel in channels),
+        "unique_request_count": len(results),
+        "statuses": dict(Counter(result["status"] for result in results.values())),
+        "countries": paths,
+    })
+    print(f"Published {len(channels):,} channels and {len(results):,} unique probes")
+
+
+async def main():
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
+        async with session.get(SOURCE, allow_redirects=False) as response:
+            response.raise_for_status()
+            channels = await response.json()
+    if not isinstance(channels, list) or not channels or not any(c["streams"] for c in channels):
+        raise ValueError("The upstream catalog has no streams")
+    started = timestamp()
+    start = monotonic()
+    results = await scan(channels)
+    scan_seconds = monotonic() - start
+    publish(channels, results, started)
+    size = sum(path.stat().st_size for path in OUTPUT.rglob("*.json"))
+    print(f"Probe time: {scan_seconds:.1f}s; snapshot size: {size:,} bytes")
+    print("Probe outcomes:", dict(Counter(result["status"] for result in results.values())))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
