@@ -1,0 +1,67 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import aiohttp
+from aiohttp import web
+
+import scan
+
+
+class SnapshotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_duplicate_requests_share_results(self):
+        url = "https://example.com/live"
+        catalog = [
+            {"id": "one.de", "country": "DE", "streams": [{"url": url}]},
+            {"id": "two.fr", "country": "FR", "streams": [
+                {"url": url}, {"url": url, "referrer": "https://example.com/"}
+            ]},
+            {"id": "empty.de", "country": "DE", "streams": []},
+        ]
+        with patch.object(scan, "probe", new_callable=AsyncMock) as probe:
+            probe.return_value = ("reachable", 200)
+            results = await scan.scan(catalog)
+        self.assertEqual(probe.await_count, 2)
+        with tempfile.TemporaryDirectory() as folder, patch.object(scan, "OUTPUT", Path(folder)):
+            scan.publish(catalog, results, scan.timestamp())
+            manifest = json.loads((Path(folder) / "health.json").read_text())
+            de = json.loads((Path(folder) / manifest["countries"]["de"]).read_text())
+            fr = json.loads((Path(folder) / manifest["countries"]["fr"]).read_text())
+        self.assertEqual(manifest["stream_count"], 3)
+        self.assertEqual(manifest["unique_request_count"], 2)
+        self.assertEqual(de["channels"]["empty.de"]["status"], "no_stream")
+        self.assertEqual(de["channels"]["one.de"]["streams"][0], fr["channels"]["two.fr"]["streams"][0])
+        self.assertNotEqual(fr["channels"]["two.fr"]["streams"][0]["id"],
+                            fr["channels"]["two.fr"]["streams"][1]["id"])
+
+    async def test_probe_outcomes(self):
+        async def respond(request):
+            if request.path == "/redirect":
+                raise web.HTTPFound("/200")
+            code = int(request.path[1:])
+            return web.Response(status=code, body=b"data")
+
+        app = web.Application()
+        app.router.add_get("/{path}", respond)
+        server = web.AppRunner(app)
+        await server.setup()
+        self.addAsyncCleanup(server.cleanup)
+        site = web.TCPSite(server, "127.0.0.1", 0)
+        await site.start()
+        base = f"http://127.0.0.1:{server.addresses[0][1]}"
+        async with aiohttp.ClientSession() as session:
+            self.assertEqual(await scan.probe(session, (base, "", "")), ("unsupported", None))
+            with patch.object(scan, "allowed_url", return_value=True):
+                for path, expected in [
+                    ("redirect", ("reachable", 200)), ("204", ("error", 204)),
+                    ("403", ("blocked", 403)), ("404", ("missing", 404)),
+                    ("429", ("rate_limited", 429)),
+                ]:
+                    with self.subTest(path=path):
+                        self.assertEqual(await scan.probe(session, (f"{base}/{path}", "", "")), expected)
+
+    async def test_resolver_rejects_loopback(self):
+        with self.assertRaises(OSError):
+            await scan.PublicResolver().resolve("localhost", 80)

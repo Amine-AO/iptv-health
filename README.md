@@ -30,3 +30,38 @@ health** manually for the first deployment. The workflow also runs at minute
 
 For local runs, install `requirements.txt` with Python 3.12 and run
 `python scan.py`. The generated snapshot is written to `public/`.
+
+## Client integration
+
+1. Fetch the DuckKota channel catalog and the health feed's `health.json`.
+2. Resolve the entry in `countries` (for example `de`) against the feed URL.
+3. Find the DuckKota channel ID in the country file's `channels` object.
+4. Match each stream's URL, or use its stream ID to distinguish header variants.
+5. Prefer fresh `reachable` streams. If the feed is stale or unavailable, keep
+   the catalog's usual order. If playback fails, try another stream.
+
+Country files carry the same `generated_at` as the index. If they differ while
+a deployment is propagating, retry on the next refresh. All timestamps are UTC.
+Your EPG source and channel mapping stay independent of this feed.
+
+| Stream status | Meaning |
+| --- | --- |
+| `reachable` | HTTP 200 or 206 with at least one byte received |
+| `blocked` | HTTP 401, 403 or 451 from the runner's network |
+| `missing` | HTTP 404 or 410 |
+| `rate_limited` | HTTP 429 |
+| `timeout` | Connection, read, or overall probe deadline expired |
+| `unsupported` | Address or URL scheme excluded by the scanner |
+| `redirect_limit` | Too many redirects |
+| `error` | Another HTTP, DNS, TLS, connection, or response error |
+
+A channel is `reachable` if any stream is reachable, `no_stream` if it has no
+URLs, and `unconfirmed` otherwise. Reachability from the runner may differ
+from reachability at the viewer's location. The probe reads an HTTP response
+and does not decode media or fetch HLS segments.
+
+## Verification
+
+Run `python -m unittest -v` after installing the dependencies. The tests cover
+duplicate requests, header variants, country files, redirects, HTTP status
+mapping, and rejection of loopback destinations.
