@@ -4,6 +4,11 @@ on:
     - cron: '52 * * * *'
     - cron: '20 0,6,12,18 * * *'
   workflow_dispatch:
+    inputs:
+      refresh_only:
+        description: Scan only after a new DuckKota catalog is published
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +33,7 @@ jobs:
       - name: Scan stream catalog
         id: scan
         env:
-          REFRESH_ONLY: ${{ github.event.schedule == '20 0,6,12,18 * * *' }}
+          REFRESH_ONLY: ${{ github.event.schedule == '20 0,6,12,18 * * *' || inputs.refresh_only }}
         run: |
           if [[ "$REFRESH_ONLY" == "true" ]]; then
             python scan.py --refresh-only
