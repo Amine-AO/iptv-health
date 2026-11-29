@@ -34,8 +34,8 @@ jobs:
           trap 'rm -rf "$guide_dir"' EXIT
           git worktree add --detach "$guide_dir/feed" HEAD
           if git ls-remote --exit-code --heads origin guide-feed; then
-            git fetch origin refs/heads/guide-feed
-            git -C "$guide_dir/feed" switch --detach FETCH_HEAD
+            git fetch origin refs/heads/guide-feed:refs/remotes/origin/guide-feed
+            git -C "$guide_dir/feed" switch --detach refs/remotes/origin/guide-feed
           else
             status=$?
             if [ "$status" -ne 2 ]; then

@@ -29,15 +29,17 @@ def fetch_xml(country, cache, staging):
     url = f"https://epg.pw/xmltv/epg_{code}.xml.gz"
     try:
         with urlopen(Request(url, headers=headers), timeout=35) as response:
-            path = staging / cached.name
-            with path.open("wb") as output:
-                shutil.copyfileobj(response, output)
             fresh = {}
             for response_header, request_header in (
                 ("ETag", "If-None-Match"), ("Last-Modified", "If-Modified-Since")
             ):
                 if response.headers.get(response_header):
                     fresh[request_header] = response.headers[response_header]
+            if headers and headers == fresh:
+                return cached, None
+            path = staging / cached.name
+            with path.open("wb") as output:
+                shutil.copyfileobj(response, output)
             return path, fresh
     except HTTPError as error:
         if error.code == 304 and cached.exists():
@@ -59,15 +61,19 @@ def refresh(country, cache, feed, now):
             compressed = gzip.compress(payload, mtime=0)
             basename = country.lower() + ".json"
             # Stage both encodings before replacing any previously published file.
-            for name, data in ((basename, payload), (basename + ".gz", compressed)):
-                (temp / name).write_bytes(data)
-            for name in (basename, basename + ".gz"):
-                (temp / name).replace(feed / name)
+            with TemporaryDirectory(dir=feed) as output_dir:
+                output = Path(output_dir)
+                for name, data in ((basename, payload), (basename + ".gz", compressed)):
+                    (output / name).write_bytes(data)
+                for name in (basename, basename + ".gz"):
+                    (output / name).replace(feed / name)
             if validators is not None:
                 (temp / "validators").write_bytes(encode(validators))
                 source.replace(cache / f"{country}.xml.gz")
                 (temp / "validators").replace(cache / f"{country}.json")
-            print(f"{country}: {len(guide['channels'])} channels, {len(compressed):,} gzip bytes", flush=True)
+            source_state = "cached XMLTV" if validators is None else "new XMLTV"
+            print(f"{country}: {len(guide['channels'])} channels, "
+                  f"{len(compressed):,} gzip bytes ({source_state})", flush=True)
             return True, validators is not None
     except Exception as error:
         print(f"{country}: refresh failed ({error})", flush=True)
