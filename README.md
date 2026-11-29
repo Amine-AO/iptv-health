@@ -151,10 +151,13 @@ playback failures. It does not establish an accuracy gain for home playback.
 
 ## Compact programme guide pilot
 
-The separate **Build programme guide pilot** workflow fetches the US XMLTV
-and DuckKota catalog and logs the conversion time and payload sizes. It
-generates the guide in temporary storage. The stream-health workflow and
-Pages deployment are independent of this pilot.
+The separate **Publish programme guide** workflow builds the US guide
+hourly at minute 32 UTC and can also be run manually. A successful build
+updates the `guide-feed` branch. Fetch the [US guide JSON](https://raw.githubusercontent.com/Amine-AO/iptv-health/guide-feed/us.json)
+or its [gzip version](https://raw.githubusercontent.com/Amine-AO/iptv-health/guide-feed/us.json.gz).
+The gzip file requires explicit decompression. The previous guide stays
+available if the build fails. Stream health still deploys independently
+through GitHub Pages.
 
 For a local build with the app's existing mapping:
 

@@ -1,9 +1,15 @@
-name: Build programme guide pilot
+name: Publish programme guide
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '32 * * * *'
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: programme-guide
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -15,7 +21,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest -v test_guide
-      - name: Benchmark the US guide
+      - name: Build and publish the US guide
         run: |
           set -euo pipefail
           guide_dir=$(mktemp -d)
@@ -27,4 +33,24 @@ jobs:
           wc -c "$guide_dir/us.xml.gz"
           time python guide.py --country US --xmltv "$guide_dir/us.xml.gz" \
             --catalog "$guide_dir/catalog.json" --exact-names --output "$guide_dir/us.json"
-          gzip -c "$guide_dir/us.json" | wc -c
+          gzip -n -c "$guide_dir/us.json" > "$guide_dir/us.json.gz"
+          wc -c "$guide_dir/us.json.gz"
+
+          # Keep a failed build from changing the published branch.
+          git worktree add --detach "$guide_dir/feed" HEAD
+          if git ls-remote --exit-code --heads origin guide-feed; then
+            git fetch origin refs/heads/guide-feed
+            git -C "$guide_dir/feed" switch --detach FETCH_HEAD
+          else
+            status=$?
+            if [ "$status" -ne 2 ]; then
+              exit "$status"
+            fi
+            git -C "$guide_dir/feed" switch --orphan guide-feed
+          fi
+          cp "$guide_dir/us.json" "$guide_dir/us.json.gz" "$guide_dir/feed/"
+          git -C "$guide_dir/feed" add -- us.json us.json.gz
+          git -C "$guide_dir/feed" -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'Refresh US programme guide'
+          git -C "$guide_dir/feed" push origin HEAD:refs/heads/guide-feed
