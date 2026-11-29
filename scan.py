@@ -203,7 +203,7 @@ def publish(channels, results, started, source_catalog=None):
 
 def catalog_version(headers):
     return {
-        "etag": headers["ETag"],
+        "etag": headers["ETag"].removeprefix("W/"),
         "published_at": parsedate_to_datetime(headers["Last-Modified"]).isoformat(),
     }
 
@@ -211,7 +211,7 @@ def catalog_version(headers):
 def should_scan(version, previous, now):
     published = datetime.fromisoformat(version["published_at"])
     covered = previous.get("source_catalog") or {}
-    if covered.get("etag") == version["etag"]:
+    if covered.get("etag", "").removeprefix("W/") == version["etag"]:
         return False
     if covered and published < datetime.fromisoformat(covered["published_at"]):
         return False
@@ -222,7 +222,7 @@ def should_scan(version, previous, now):
 
 
 async def load_catalog(session, refresh_only):
-    headers = {"Cache-Control": "no-cache"}
+    headers = {"Cache-Control": "no-cache", "Accept-Encoding": "identity"}
     if not refresh_only:
         async with session.get(SOURCE, headers=headers, allow_redirects=False) as response:
             response.raise_for_status()

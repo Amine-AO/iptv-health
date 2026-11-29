@@ -111,7 +111,8 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         ready = published + timedelta(minutes=5)
         self.assertFalse(scan.should_scan(version, {}, ready - timedelta(seconds=1)))
         self.assertTrue(scan.should_scan(version, {}, ready))
-        self.assertFalse(scan.should_scan(version, {"source_catalog": version}, ready))
+        weak = {**version, "etag": 'W/"new"'}
+        self.assertFalse(scan.should_scan(version, {"source_catalog": weak}, ready))
         self.assertFalse(scan.should_scan(version, {"started_at": ready.isoformat()}, ready))
         newer = {"etag": '"other"', "published_at": ready.isoformat()}
         self.assertFalse(scan.should_scan(version, {"source_catalog": newer}, ready))
